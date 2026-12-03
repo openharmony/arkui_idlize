@@ -30,5 +30,13 @@
     "sanity": "npm run -C arkgen sanity && npm run -C linter run",
     "setup-out": "node tools/setup/setup.mjs",
     "bundle": "node ./tools/bundle.mjs 2.1.140 bundled --no-panda-version --idlizer-only --koalaui-version 1.7.14"
+  },
+  "overrides": {
+    "rollup": "4.68.9",
+    "@rollup/plugin-commonjs": "26.0.3",
+    "@rollup/plugin-node-resolve": "15.3.1",
+    "@rollup/plugin-terser": "0.4.4",
+    "@rollup/plugin-typescript": "11.1.6",
+    "@rollup/plugin-replace": "5.0.7"
   }
 }

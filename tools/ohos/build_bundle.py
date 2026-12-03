@@ -15,15 +15,37 @@
 """Build the OpenHarmony idlize npm bundle without modifying the source tree."""
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 
 
 NPM_REGISTRY = "https://repo.huaweicloud.com/repository/npm/"
+# Full-tree lockfile for the bundle install. It pins every registry package
+# (direct and transitive) to the versions of the last known-good build so a
+# new community release can never be picked up silently. Generate it by
+# running this script once without the reference lockfile, then copy
+# <work-dir>/package-lock.json to <source-root>/bundle-lock.json and commit.
+# Any intentional dependency change must regenerate it the same way.
+BUNDLE_LOCK_NAME = "bundle-lock.json"
+# Rollup toolchain versions resolved by the last known-good bundle build.
+# Pinned exactly to prevent floating resolution from silently upgrading to a
+# new release that breaks the bundle compile. Keep in sync with the
+# "overrides" block in the root package.json.
+PINNED_BUILD_DEPENDENCIES = {
+    "rollup": "4.68.9",
+    "@rollup/plugin-commonjs": "26.0.3",
+    "@rollup/plugin-node-resolve": "15.3.1",
+    "@rollup/plugin-terser": "0.4.4",
+    "@rollup/plugin-typescript": "11.1.6",
+    "@rollup/plugin-replace": "5.0.7",
+}
 IDLIZER_PACKAGES = {
     "@idlizer/arkgen",
     "@idlizer/core",
@@ -319,15 +341,18 @@ def build_environment(node_bin, panda_sdk_path, bundle_out):
     return env
 
 
-def install_dependencies(work_dir, node_bin, env):
+def install_dependencies(work_dir, node_bin, env, locked):
     npm = node_bin / "npm"
+    # With a reference lockfile present, `npm ci` installs exactly the locked
+    # tree and fails hard if the lockfile and manifests disagree. Without one
+    # (first generation), `npm install` produces the lockfile to commit.
+    command = "ci" if locked else "install"
     run(
         [
             npm,
-            "install",
+            command,
             "--registry",
             NPM_REGISTRY,
-            "--no-package-lock",
             "--no-audit",
             "--no-fund",
         ],
@@ -335,6 +360,88 @@ def install_dependencies(work_dir, node_bin, env):
         env,
     )
     return npm
+
+
+def validate_pinned_dependencies(work_dir):
+    for name, expected in PINNED_BUILD_DEPENDENCIES.items():
+        installed_file = work_dir / "node_modules" / name / "package.json"
+        if not installed_file.is_file():
+            raise RuntimeError(
+                f"Pinned dependency {name} was not installed; expected version "
+                f"{expected}. Check the workspace manifests and the overrides "
+                f"block in the root package.json."
+            )
+        installed = json.loads(installed_file.read_text(encoding="utf-8")).get("version")
+        if installed != expected:
+            raise RuntimeError(
+                f"Pinned dependency {name} resolved to {installed}, expected "
+                f"{expected}. Floating resolution picked up an untested release; "
+                f"update PINNED_BUILD_DEPENDENCIES in build_bundle.py, the "
+                f'"overrides" block in the root package.json and any package.json '
+                f"range after verifying the new version against the mirror."
+            )
+
+
+def sha512_b64(path):
+    digest = hashlib.sha512()
+    with open(path, "rb") as archive:
+        for chunk in iter(lambda: archive.read(1 << 20), b""):
+            digest.update(chunk)
+    return "sha512-" + base64.b64encode(digest.digest()).decode("ascii")
+
+
+def materialize_bundle_lock(source_root, work_dir, local_libarkts):
+    reference = source_root / BUNDLE_LOCK_NAME
+    if not reference.is_file():
+        # First generation: npm install below creates the lockfile inside the
+        # work dir; copy it to the source root and commit it as the reference.
+        return
+    lock_file = work_dir / "package-lock.json"
+    shutil.copy2(reference, lock_file)
+    lock = json.loads(lock_file.read_text(encoding="utf-8"))
+    # The @koalaui/libarkts archive is supplied by ace_ets2bundle and its
+    # content may change between SDK builds, so refresh its version and
+    # integrity in the lockfile to match the archive actually used.
+    libarkts_entry = lock.get("packages", {}).get("node_modules/@koalaui/libarkts")
+    if libarkts_entry is not None:
+        libarkts_entry["version"] = archive_package_json(local_libarkts).get("version")
+        libarkts_entry["integrity"] = sha512_b64(local_libarkts)
+    lock_file.write_text(
+        json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+
+def validate_locked_dependencies(work_dir, source_root):
+    reference = source_root / BUNDLE_LOCK_NAME
+    if not reference.is_file():
+        raise RuntimeError(
+            f"{BUNDLE_LOCK_NAME} is missing from the source root. Regenerate it "
+            f"by running this script once and copying the generated "
+            f"<work-dir>/package-lock.json to the source root."
+        )
+    lock = json.loads(reference.read_text(encoding="utf-8"))
+    for name, entry in lock.get("packages", {}).items():
+        if not name.startswith("node_modules/") or not entry.get("version"):
+            continue
+        if entry.get("link") or entry.get("resolved", "").startswith("file:"):
+            continue
+        package = name[len("node_modules/"):]
+        installed_file = work_dir / "node_modules" / package / "package.json"
+        if not installed_file.is_file():
+            if entry.get("optional") or "os" in entry or "cpu" in entry:
+                continue
+            raise RuntimeError(
+                f"Locked dependency {package} ({entry.get('version')}) was not "
+                f"installed; check the npm install log."
+            )
+        installed = json.loads(installed_file.read_text(encoding="utf-8")).get("version")
+        if installed != entry.get("version"):
+            raise RuntimeError(
+                f"Locked dependency {package} resolved to {installed}, expected "
+                f"{entry.get('version')} per {BUNDLE_LOCK_NAME}. A community "
+                f"release was picked up; regenerate {BUNDLE_LOCK_NAME} after "
+                f"verifying the new version against the mirror."
+            )
 
 
 def validate_libarkts_installation(work_dir, local_libarkts):
@@ -382,10 +489,15 @@ def main():
     tracked_sources, dependency_dir, local_libarkts, manifest_snapshots = (
         prepare_workspace(source_root, work_dir, bundle_out, stamp, libarkts)
     )
+    materialize_bundle_lock(source_root, work_dir, local_libarkts)
     panda_sdk_path = prepare_panda_sdk(dependency_dir, panda_sdk)
     env = build_environment(node_bin, panda_sdk_path, bundle_out)
-    npm = install_dependencies(work_dir, node_bin, env)
+    npm = install_dependencies(
+        work_dir, node_bin, env, (source_root / BUNDLE_LOCK_NAME).is_file()
+    )
     restore_manifests(manifest_snapshots)
+    validate_pinned_dependencies(work_dir)
+    validate_locked_dependencies(work_dir, source_root)
     validate_libarkts_installation(work_dir, local_libarkts)
     run([npm, "run", "bundle"], work_dir, env)
     validate_bundle(bundle_out, args.bundle_version, args.koalaui_version)
