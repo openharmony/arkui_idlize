@@ -76,6 +76,25 @@ function applyVersions(dependencies, versions, packages) {
     }
 }
 
+// Runtime dependencies on koalaui packages that the workspace manifests do
+// not declare: @koalaui/libarkts is produced by ace_ets2bundle and installed
+// outside the npm tree, so no manifest may reference it. The packed archives
+// still have to declare it for consumers.
+const packedKoalaDependencies = {
+    "@idlizer/etsgen": ["@koalaui/libarkts"],
+}
+
+function ensurePackedKoalaDependencies(dependencies, versions, packages) {
+    for (const dependency of dependencies) {
+        const pkg = findPackage(dependency, packages)
+        for (const name of packedKoalaDependencies[pkg.name()] ?? []) {
+            if (!(name in versions))
+                throw new Error(`Unknown version for packed dependency ${name} of ${pkg.name()}`)
+            pkg.write('dependencies', { ...pkg.read('dependencies'), [name]: versions[name] })
+        }
+    }
+}
+
 export function bundle(bundleVersion, bundleOut, options) {
     bundleOut = resolve(process.env.IDLIZE_BUNDLE_OUT ?? bundleOut ?? join(IDLIZE_HOME, "bundle"))
 
@@ -113,6 +132,7 @@ export function bundle(bundleVersion, bundleOut, options) {
     }, {})
     try {
         applyVersions(bundlableDependencies, newVersions, availablePackages)
+        ensurePackedKoalaDependencies(bundlableDependencies, newVersions, availablePackages)
         console.log("Compiling dependencies..")
         bundlableDependencies.forEach(dep => {
             const pkg = findPackage(dep, availablePackages)

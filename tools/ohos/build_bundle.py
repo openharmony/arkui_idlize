@@ -15,25 +15,21 @@
 """Build the OpenHarmony idlize npm bundle without modifying the source tree."""
 
 import argparse
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tarfile
 
 
 NPM_REGISTRY = "https://repo.huaweicloud.com/repository/npm/"
-# Full-tree lockfile for the bundle install. It pins every registry package
-# (direct and transitive) to the versions of the last known-good build so a
-# new community release can never be picked up silently. Generate it by
-# running this script once without the reference lockfile, then copy
-# <work-dir>/package-lock.json to <source-root>/bundle-lock.json and commit.
-# Any intentional dependency change must regenerate it the same way.
-BUNDLE_LOCK_NAME = "bundle-lock.json"
+# The work dir is a verbatim copy of the source tree, so the committed
+# package-lock.json applies directly: `npm ci` installs exactly the locked
+# tree and a new community release can never be picked up silently. After an
+# intentional dependency change run this script once without the lockfile,
+# then copy <work-dir>/package-lock.json back to the source root and commit.
+LOCKFILE_NAME = "package-lock.json"
 # Rollup toolchain versions resolved by the last known-good bundle build.
 # Pinned exactly to prevent floating resolution from silently upgrading to a
 # new release that breaks the bundle compile. Keep in sync with the
@@ -65,14 +61,6 @@ DEPENDENCY_FIELDS = (
     "devDependencies",
     "optionalDependencies",
     "peerDependencies",
-)
-BUNDLE_WORKSPACES = (
-    "core",
-    "interfaces",
-    "libohos",
-    "etsgen",
-    "arkgen",
-    "runner",
 )
 EXCLUDED_DIRECTORIES = {
     ".agents",
@@ -109,13 +97,21 @@ def parse_args():
     return parser.parse_args()
 
 
-def ignored_files(directory, names):
+def is_ignored_file(source_root, directory, filename):
+    if filename.endswith(".tgz"):
+        return True
+    # Only the root lockfile drives the install; nested ones belong to
+    # standalone sub-projects that are not part of the workspaces.
+    return filename == "package-lock.json" and Path(directory) != source_root
+
+
+def ignored_files(source_root, directory, names):
     ignored = set()
     for name in names:
         path = Path(directory, name)
         if name in EXCLUDED_DIRECTORIES and path.is_dir():
             ignored.add(name)
-        elif name == "package-lock.json" or name.endswith(".tgz"):
+        elif is_ignored_file(source_root, directory, name):
             ignored.add(name)
     return ignored
 
@@ -127,9 +123,8 @@ def source_files(source_root):
             name for name in directories if name not in EXCLUDED_DIRECTORIES
         )
         for filename in sorted(filenames):
-            if filename == "package-lock.json" or filename.endswith(".tgz"):
-                continue
-            files.append(Path(current_root, filename).resolve())
+            if not is_ignored_file(source_root, current_root, filename):
+                files.append(Path(current_root, filename).resolve())
     return files
 
 
@@ -154,49 +149,6 @@ def archive_package_json(archive_path):
         if package_file is None:
             raise RuntimeError(f"package/package.json is missing from {archive_path}")
         return json.load(package_file)
-
-
-def prepare_install_manifests(work_dir, local_archive):
-    manifest_paths = [work_dir / "package.json"] + [
-        work_dir / workspace / "package.json" for workspace in BUNDLE_WORKSPACES
-    ]
-    snapshots = {
-        manifest: manifest.read_text(encoding="utf-8") for manifest in manifest_paths
-    }
-
-    root_package = json.loads(snapshots[work_dir / "package.json"])
-    root_package["workspaces"] = list(BUNDLE_WORKSPACES)
-    (work_dir / "package.json").write_text(
-        json.dumps(root_package, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
-    # Koala-only development helpers are not needed to compile the six idlizer
-    # packages and older pinned versions are not available from the OHOS npm
-    # mirror. Keep them in the package metadata, but omit them during install.
-    for workspace in BUNDLE_WORKSPACES:
-        manifest = work_dir / workspace / "package.json"
-        package = json.loads(manifest.read_text(encoding="utf-8"))
-        dev_dependencies = package.get("devDependencies", {})
-        package["devDependencies"] = {
-            name: version
-            for name, version in dev_dependencies.items()
-            if not name.startswith("@koalaui/")
-        }
-        if workspace == "etsgen":
-            package["dependencies"]["@koalaui/libarkts"] = (
-                f"file:../{local_archive.relative_to(work_dir).as_posix()}"
-            )
-        manifest.write_text(
-            json.dumps(package, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-    return snapshots
-
-
-def restore_manifests(snapshots):
-    for manifest, contents in snapshots.items():
-        manifest.write_text(contents, encoding="utf-8")
 
 
 def run(command, cwd, env):
@@ -312,14 +264,19 @@ def prepare_workspace(source_root, work_dir, bundle_out, stamp, libarkts):
     stamp.unlink(missing_ok=True)
     work_dir.parent.mkdir(parents=True, exist_ok=True)
     bundle_out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_root, work_dir, ignore=ignored_files)
+    # The work dir mirrors the source tree as is: manifests are no longer
+    # rewritten, so the committed lockfile stays in sync with the install.
+    shutil.copytree(
+        source_root,
+        work_dir,
+        ignore=lambda directory, names: ignored_files(source_root, directory, names),
+    )
 
     dependency_dir = work_dir / ".ohos-deps"
     dependency_dir.mkdir()
     local_libarkts = dependency_dir / "libarkts.tgz"
     shutil.copy2(libarkts, local_libarkts)
-    manifest_snapshots = prepare_install_manifests(work_dir, local_libarkts)
-    return tracked_sources, dependency_dir, local_libarkts, manifest_snapshots
+    return tracked_sources, dependency_dir, local_libarkts
 
 
 def prepare_panda_sdk(dependency_dir, panda_sdk):
@@ -382,41 +339,30 @@ def validate_pinned_dependencies(work_dir):
             )
 
 
-def sha512_b64(path):
-    digest = hashlib.sha512()
-    with open(path, "rb") as archive:
-        for chunk in iter(lambda: archive.read(1 << 20), b""):
-            digest.update(chunk)
-    return "sha512-" + base64.b64encode(digest.digest()).decode("ascii")
-
-
-def materialize_bundle_lock(source_root, work_dir, local_libarkts):
-    reference = source_root / BUNDLE_LOCK_NAME
-    if not reference.is_file():
-        # First generation: npm install below creates the lockfile inside the
-        # work dir; copy it to the source root and commit it as the reference.
-        return
-    lock_file = work_dir / "package-lock.json"
-    shutil.copy2(reference, lock_file)
-    lock = json.loads(lock_file.read_text(encoding="utf-8"))
-    # The @koalaui/libarkts archive is supplied by ace_ets2bundle and its
-    # content may change between SDK builds, so refresh its version and
-    # integrity in the lockfile to match the archive actually used.
-    libarkts_entry = lock.get("packages", {}).get("node_modules/@koalaui/libarkts")
-    if libarkts_entry is not None:
-        libarkts_entry["version"] = archive_package_json(local_libarkts).get("version")
-        libarkts_entry["integrity"] = sha512_b64(local_libarkts)
-    lock_file.write_text(
-        json.dumps(lock, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+def install_libarkts_archive(work_dir, local_libarkts):
+    # @koalaui/libarkts is produced by ace_ets2bundle for every build and is
+    # not published to the npm mirror, so it is deliberately not part of the
+    # npm-managed dependency tree. Install the supplied archive into
+    # node_modules so etsgen compiles against exactly what the SDK provides.
+    staging = work_dir / ".ohos-deps" / "libarkts-extract"
+    target = work_dir / "node_modules" / "@koalaui" / "libarkts"
+    shutil.rmtree(staging, ignore_errors=True)
+    safe_extract(local_libarkts, staging)
+    package_dir = staging / "package"
+    if not (package_dir / "package.json").is_file():
+        raise RuntimeError(f"Invalid @koalaui/libarkts archive: {local_libarkts}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.move(str(package_dir), str(target))
+    shutil.rmtree(staging, ignore_errors=True)
 
 
 def validate_locked_dependencies(work_dir, source_root):
-    reference = source_root / BUNDLE_LOCK_NAME
+    reference = source_root / LOCKFILE_NAME
     if not reference.is_file():
         raise RuntimeError(
-            f"{BUNDLE_LOCK_NAME} is missing from the source root. Regenerate it "
-            f"by running this script once and copying the generated "
+            f"{LOCKFILE_NAME} is missing from the source root. Regenerate it by "
+            f"running this script once and copying the generated "
             f"<work-dir>/package-lock.json to the source root."
         )
     lock = json.loads(reference.read_text(encoding="utf-8"))
@@ -438,8 +384,8 @@ def validate_locked_dependencies(work_dir, source_root):
         if installed != entry.get("version"):
             raise RuntimeError(
                 f"Locked dependency {package} resolved to {installed}, expected "
-                f"{entry.get('version')} per {BUNDLE_LOCK_NAME}. A community "
-                f"release was picked up; regenerate {BUNDLE_LOCK_NAME} after "
+                f"{entry.get('version')} per {LOCKFILE_NAME}. A community "
+                f"release was picked up; regenerate {LOCKFILE_NAME} after "
                 f"verifying the new version against the mirror."
             )
 
@@ -451,7 +397,8 @@ def validate_libarkts_installation(work_dir, local_libarkts):
     )
     if installed_libarkts.get("version") != archive_libarkts_version:
         raise RuntimeError(
-            "npm did not install the libarkts archive supplied by ace_ets2bundle"
+            "The installed @koalaui/libarkts does not match the archive supplied "
+            "by ace_ets2bundle"
         )
 
 
@@ -486,16 +433,15 @@ def main():
     validate_mutable_paths(source_root, (work_dir, bundle_out, stamp, depfile))
     validate_required_inputs(source_root, libarkts, panda_sdk, node_bin)
 
-    tracked_sources, dependency_dir, local_libarkts, manifest_snapshots = (
-        prepare_workspace(source_root, work_dir, bundle_out, stamp, libarkts)
+    tracked_sources, dependency_dir, local_libarkts = prepare_workspace(
+        source_root, work_dir, bundle_out, stamp, libarkts
     )
-    materialize_bundle_lock(source_root, work_dir, local_libarkts)
     panda_sdk_path = prepare_panda_sdk(dependency_dir, panda_sdk)
     env = build_environment(node_bin, panda_sdk_path, bundle_out)
     npm = install_dependencies(
-        work_dir, node_bin, env, (source_root / BUNDLE_LOCK_NAME).is_file()
+        work_dir, node_bin, env, (work_dir / LOCKFILE_NAME).is_file()
     )
-    restore_manifests(manifest_snapshots)
+    install_libarkts_archive(work_dir, local_libarkts)
     validate_pinned_dependencies(work_dir)
     validate_locked_dependencies(work_dir, source_root)
     validate_libarkts_installation(work_dir, local_libarkts)
