@@ -19,6 +19,7 @@ host_arch = "${host_os}-${host_cpu}"
 idlize_bundle_host_label =
     "//foundation/arkui/idlize:idlize_bundle_host($toolchain_linux)"
 host_root_out_dir = get_label_info(idlize_bundle_host_label, "root_out_dir")
+host_target_gen_dir = get_label_info(idlize_bundle_host_label, "target_gen_dir")
 
 if (ohos_indep_compiler_enable) {
   libarkts_path = "//binarys/developtools/ace_ets2bundle/innerapis/ohos_ets_libarkts_pack_prebuilt/clang_x64/libs/libarkts.tgz"
@@ -34,10 +35,12 @@ if (ohos_indep_compiler_enable) {
   panda_sdk_path = "$libarkts_root_path/obj/developtools/ace_ets2bundle/ets1.2/libarkts/panda-sdk/panda_sdk.tgz"
 }
 
-group("idlize_bundle") {
+ohos_copy("idlize_bundle") {
+  deps = [ idlize_bundle_host_label ]
+  sources = [ "$host_target_gen_dir/idlize_bundle.stamp" ]
+  outputs = [ "$target_gen_dir/idlize_bundle.public.stamp" ]
   subsystem_name = "arkui"
   part_name = "idlize"
-  not_needed([ "subsystem_name", "part_name" ])
 }
 
 action("idlize_bundle_host") {
@@ -69,8 +72,6 @@ action("idlize_bundle_host") {
     rebase_path(depfile_path, root_build_dir),
     "--bundle-version",
     "2.1.140",
-    "--koalaui-version",
-    "1.7.14",
   ]
 
   inputs = [

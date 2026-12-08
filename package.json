@@ -4,20 +4,12 @@
   "version": "2.1.7",
   "description": "idlize hash of head: acf352e",
   "workspaces": [
-    "arkgen",
-    "arkgen/tests-template/arkts",
-    "ohosgen/demos/*",
-    "ohosgen",
     "core",
-    "libohos",
-    "linter",
-    "dtsgen",
-    "etsgen",
-    "arktscgen",
-    "runner",
-    "idlinter",
     "interfaces",
-    "scraper"
+    "libohos",
+    "etsgen",
+    "arkgen",
+    "runner"
   ],
   "license": "Apache-2.0",
   "keywords": [],
@@ -26,9 +18,17 @@
     "absolute:sdk": "npm run absolute:sdk -C runner",
     "download:sdk": "node ./tools/download-sdk.mjs && npm run prepare:sdk",
     "compile": "npm run compile -C runner",
-    "release": "npm run compile && npm run -C arkgen compile && npm run -C core compile && npm run -C linter compile && npm run -c arktscgen compile && npm run -C idlinter compile && node tools/release.mjs",
-    "sanity": "npm run -C arkgen sanity && npm run -C linter run",
+    "release": "npm run compile && npm run -C arkgen compile && npm run -C core compile && node tools/release.mjs",
+    "sanity": "npm run -C arkgen sanity",
     "setup-out": "node tools/setup/setup.mjs",
-    "bundle": "node ./tools/bundle.mjs 2.1.140 bundled --no-panda-version --idlizer-only --koalaui-version 1.7.14"
+    "bundle": "node ./tools/bundle.mjs 2.1.140 bundled --no-panda-version --idlizer-only"
+  },
+  "overrides": {
+    "rollup": "4.68.9",
+    "@rollup/plugin-commonjs": "26.0.3",
+    "@rollup/plugin-node-resolve": "15.3.1",
+    "@rollup/plugin-terser": "0.4.4",
+    "@rollup/plugin-typescript": "11.1.6",
+    "@rollup/plugin-replace": "5.0.7"
   }
 }

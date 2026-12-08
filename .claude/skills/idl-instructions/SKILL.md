@@ -33,6 +33,8 @@ The idlizer bundles will be in the `./bundled` directory.
 
 For an OpenHarmony build, use
 `//foundation/arkui/idlize:idlize_bundle`. The GN target creates an isolated
-copy under `target_gen_dir`, replaces the registry libarkts package with the
-archive provided by `ace_ets2bundle`, and uses the Panda SDK from the same
-component. The resulting packages are written to `$root_out_dir/arkui_idlize`.
+copy under `target_gen_dir`, installs the archive provided by `ace_ets2bundle`
+as `@koalaui/libarkts` (a peer dependency of `@idlizer/etsgen`; the packed
+packages require it and pin the version of that archive), and uses the Panda
+SDK from the same component. The resulting packages are written to
+`$root_out_dir/arkui_idlize`.

@@ -21,8 +21,6 @@ function main() {
         .arguments('<bundle-version> [bundle-out]')
         .option('--no-panda-version', 'Mangle bundle version with Panda version')
         .option('--idlizer-only', 'Do not pack koalaui dependencies', false)
-        .option('--koalaui-version <version>',
-            'Use with --idlizer-only. Indicates the version of koalaui that idlizer packages will depend on')
         .action(bundle)
         .parse()
 }
