@@ -72,8 +72,6 @@ action("idlize_bundle_host") {
     rebase_path(depfile_path, root_build_dir),
     "--bundle-version",
     "2.1.140",
-    "--koalaui-version",
-    "1.7.14",
   ]
 
   inputs = [

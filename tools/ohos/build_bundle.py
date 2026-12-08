@@ -62,6 +62,13 @@ DEPENDENCY_FIELDS = (
     "optionalDependencies",
     "peerDependencies",
 )
+# Dependencies the packed archives declare as required peer dependencies: the
+# consumer supplies @koalaui/libarkts built against its own toolchain, so npm
+# must never resolve it from a registry on behalf of @idlizer/etsgen, and an
+# install that does not supply it has to fail.
+PEER_DEPENDENCIES = {
+    "@idlizer/etsgen": ["@koalaui/libarkts"],
+}
 EXCLUDED_DIRECTORIES = {
     ".agents",
     ".codex",
@@ -93,7 +100,6 @@ def parse_args():
     parser.add_argument("--stamp", required=True)
     parser.add_argument("--depfile", required=True)
     parser.add_argument("--bundle-version", required=True)
-    parser.add_argument("--koalaui-version", required=True)
     return parser.parse_args()
 
 
@@ -199,12 +205,25 @@ def validate_package(archive, bundle_version, koalaui_version):
         )
     if contains_external_file_reference(package):
         raise RuntimeError(f"{archive.name} contains an external file dependency")
+    validate_peer_dependencies(archive.name, package)
     for field in DEPENDENCY_FIELDS:
         for name, version in package.get(field, {}).items():
             validate_dependency_version(
                 archive.name, name, version, bundle_version, koalaui_version
             )
     return package.get("name")
+
+
+def validate_peer_dependencies(archive_name, package):
+    peers = package.get("peerDependencies", {})
+    optional_peers = package.get("peerDependenciesMeta", {})
+    for name in PEER_DEPENDENCIES.get(package.get("name"), []):
+        is_optional = optional_peers.get(name, {}).get("optional", False)
+        if name not in peers or name in package.get("dependencies", {}) or is_optional:
+            raise RuntimeError(
+                f"{archive_name}: {package.get('name')} must declare {name} as a required "
+                f"peer dependency, not as a regular or optional dependency"
+            )
 
 
 def validate_bundle(bundle_out, bundle_version, koalaui_version):
@@ -340,9 +359,10 @@ def validate_pinned_dependencies(work_dir):
 
 
 def install_libarkts_archive(work_dir, local_libarkts):
-    # @koalaui/libarkts is produced by ace_ets2bundle for every build and is
-    # not published to the npm mirror, so it is deliberately not part of the
-    # npm-managed dependency tree. Install the supplied archive into
+    # @koalaui/libarkts is produced by ace_ets2bundle for every build and the
+    # registry only carries unrelated releases, so it is deliberately not part
+    # of the npm-managed dependency tree: the workspace manifests declare it as
+    # an optional peer dependency. Install the supplied archive into
     # node_modules so etsgen compiles against exactly what the SDK provides.
     staging = work_dir / ".ohos-deps" / "libarkts-extract"
     target = work_dir / "node_modules" / "@koalaui" / "libarkts"
@@ -400,6 +420,10 @@ def validate_libarkts_installation(work_dir, local_libarkts):
             "The installed @koalaui/libarkts does not match the archive supplied "
             "by ace_ets2bundle"
         )
+    if not archive_libarkts_version:
+        raise RuntimeError(f"{local_libarkts} does not declare a version")
+    # The packed archives pin this version wherever they depend on libarkts.
+    return archive_libarkts_version
 
 
 def resolve_paths(args):
@@ -444,9 +468,9 @@ def main():
     install_libarkts_archive(work_dir, local_libarkts)
     validate_pinned_dependencies(work_dir)
     validate_locked_dependencies(work_dir, source_root)
-    validate_libarkts_installation(work_dir, local_libarkts)
+    koalaui_version = validate_libarkts_installation(work_dir, local_libarkts)
     run([npm, "run", "bundle"], work_dir, env)
-    validate_bundle(bundle_out, args.bundle_version, args.koalaui_version)
+    validate_bundle(bundle_out, args.bundle_version, koalaui_version)
 
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text("idlize bundle complete\n", encoding="utf-8")
