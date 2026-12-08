@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join, parse, resolve } from 'node:path'
 import {
     Package,
@@ -76,6 +76,42 @@ function applyVersions(dependencies, versions, packages) {
     }
 }
 
+// @koalaui/libarkts is produced by ace_ets2bundle and installed into
+// node_modules from its archive, never resolved from a registry. The idlizer
+// manifests therefore declare it as an optional peer dependency, which is the
+// only way to keep npm from fetching it: npm has no setting that requires a
+// peer to be present without resolving it. The bundle pins the exact version
+// of the archive that was installed and requires it again, so that a consumer
+// which does not supply libarkts fails at install time.
+function installedKoalauiVersion() {
+    const manifest = join(IDLIZE_HOME, 'node_modules', '@koalaui', 'libarkts', 'package.json')
+    if (!existsSync(manifest)) {
+        throw new Error(`@koalaui/libarkts is not installed: ${manifest} is missing. ` +
+            'Install the archive built by ace_ets2bundle first: npm i --no-save /path/to/libarkts.tgz')
+    }
+    const version = JSON.parse(readFileSync(manifest, 'utf-8')).version
+    if (typeof version !== 'string' || version.length === 0) {
+        throw new Error(`${manifest} does not declare a version`)
+    }
+    return version
+}
+
+function requirePackedKoalaPeers(dependencies, packages) {
+    for (const dependency of dependencies) {
+        const pkg = findPackage(dependency, packages)
+        const meta = pkg.read('peerDependenciesMeta')
+        if (!meta) continue
+        let changed = false
+        for (const name in meta) {
+            if (koalaui_dependencies.includes(name)) {
+                delete meta[name]
+                changed = true
+            }
+        }
+        if (changed) pkg.write('peerDependenciesMeta', meta)
+    }
+}
+
 export function bundle(bundleVersion, bundleOut, options) {
     bundleOut = resolve(process.env.IDLIZE_BUNDLE_OUT ?? bundleOut ?? join(IDLIZE_HOME, "bundle"))
 
@@ -84,11 +120,10 @@ export function bundle(bundleVersion, bundleOut, options) {
         throw new Error(`Refusing to clean unsafe bundle output directory: ${bundleOut}`)
     }
 
-    if (options.idlizerOnly && !options.koalauiVersion) {
-        throw new Error('koalaui packages were not selected and their version is not specified')
-    }
-
+    // When the koalaui packages are not packed, their version is the one
+    // installed in this tree rather than a value passed on the command line.
     const newVersion = mangleVersion(bundleVersion, options.pandaVersion)
+    const koalauiVersion = options.idlizerOnly ? installedKoalauiVersion() : newVersion
     const allDependencies = [
         ...koalaui_dependencies,
         ...idlizer_dependencies,
@@ -106,13 +141,12 @@ export function bundle(bundleVersion, bundleOut, options) {
         }]
     })
     const newVersions = allDependencies.reduce((versions, dep) => {
-        versions[dep] = (options.idlizerOnly && koalaui_dependencies.indexOf(dep) >= 0) ?
-            options.koalauiVersion :
-            newVersion
+        versions[dep] = koalaui_dependencies.includes(dep) ? koalauiVersion : newVersion
         return versions
     }, {})
     try {
         applyVersions(bundlableDependencies, newVersions, availablePackages)
+        requirePackedKoalaPeers(bundlableDependencies, availablePackages)
         console.log("Compiling dependencies..")
         bundlableDependencies.forEach(dep => {
             const pkg = findPackage(dep, availablePackages)

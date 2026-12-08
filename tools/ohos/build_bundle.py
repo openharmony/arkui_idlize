@@ -24,6 +24,24 @@ import tarfile
 
 
 NPM_REGISTRY = "https://repo.huaweicloud.com/repository/npm/"
+# The work dir is a verbatim copy of the source tree, so the committed
+# package-lock.json applies directly: `npm ci` installs exactly the locked
+# tree and a new community release can never be picked up silently. After an
+# intentional dependency change run this script once without the lockfile,
+# then copy <work-dir>/package-lock.json back to the source root and commit.
+LOCKFILE_NAME = "package-lock.json"
+# Rollup toolchain versions resolved by the last known-good bundle build.
+# Pinned exactly to prevent floating resolution from silently upgrading to a
+# new release that breaks the bundle compile. Keep in sync with the
+# "overrides" block in the root package.json.
+PINNED_BUILD_DEPENDENCIES = {
+    "rollup": "4.68.9",
+    "@rollup/plugin-commonjs": "26.0.3",
+    "@rollup/plugin-node-resolve": "15.3.1",
+    "@rollup/plugin-terser": "0.4.4",
+    "@rollup/plugin-typescript": "11.1.6",
+    "@rollup/plugin-replace": "5.0.7",
+}
 IDLIZER_PACKAGES = {
     "@idlizer/arkgen",
     "@idlizer/core",
@@ -44,14 +62,13 @@ DEPENDENCY_FIELDS = (
     "optionalDependencies",
     "peerDependencies",
 )
-BUNDLE_WORKSPACES = (
-    "core",
-    "interfaces",
-    "libohos",
-    "etsgen",
-    "arkgen",
-    "runner",
-)
+# Dependencies the packed archives declare as required peer dependencies: the
+# consumer supplies @koalaui/libarkts built against its own toolchain, so npm
+# must never resolve it from a registry on behalf of @idlizer/etsgen, and an
+# install that does not supply it has to fail.
+PEER_DEPENDENCIES = {
+    "@idlizer/etsgen": ["@koalaui/libarkts"],
+}
 EXCLUDED_DIRECTORIES = {
     ".agents",
     ".codex",
@@ -83,17 +100,24 @@ def parse_args():
     parser.add_argument("--stamp", required=True)
     parser.add_argument("--depfile", required=True)
     parser.add_argument("--bundle-version", required=True)
-    parser.add_argument("--koalaui-version", required=True)
     return parser.parse_args()
 
 
-def ignored_files(directory, names):
+def is_ignored_file(source_root, directory, filename):
+    if filename.endswith(".tgz"):
+        return True
+    # Only the root lockfile drives the install; nested ones belong to
+    # standalone sub-projects that are not part of the workspaces.
+    return filename == "package-lock.json" and Path(directory) != source_root
+
+
+def ignored_files(source_root, directory, names):
     ignored = set()
     for name in names:
         path = Path(directory, name)
         if name in EXCLUDED_DIRECTORIES and path.is_dir():
             ignored.add(name)
-        elif name == "package-lock.json" or name.endswith(".tgz"):
+        elif is_ignored_file(source_root, directory, name):
             ignored.add(name)
     return ignored
 
@@ -105,9 +129,8 @@ def source_files(source_root):
             name for name in directories if name not in EXCLUDED_DIRECTORIES
         )
         for filename in sorted(filenames):
-            if filename == "package-lock.json" or filename.endswith(".tgz"):
-                continue
-            files.append(Path(current_root, filename).resolve())
+            if not is_ignored_file(source_root, current_root, filename):
+                files.append(Path(current_root, filename).resolve())
     return files
 
 
@@ -132,49 +155,6 @@ def archive_package_json(archive_path):
         if package_file is None:
             raise RuntimeError(f"package/package.json is missing from {archive_path}")
         return json.load(package_file)
-
-
-def prepare_install_manifests(work_dir, local_archive):
-    manifest_paths = [work_dir / "package.json"] + [
-        work_dir / workspace / "package.json" for workspace in BUNDLE_WORKSPACES
-    ]
-    snapshots = {
-        manifest: manifest.read_text(encoding="utf-8") for manifest in manifest_paths
-    }
-
-    root_package = json.loads(snapshots[work_dir / "package.json"])
-    root_package["workspaces"] = list(BUNDLE_WORKSPACES)
-    (work_dir / "package.json").write_text(
-        json.dumps(root_package, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
-    # Koala-only development helpers are not needed to compile the six idlizer
-    # packages and older pinned versions are not available from the OHOS npm
-    # mirror. Keep them in the package metadata, but omit them during install.
-    for workspace in BUNDLE_WORKSPACES:
-        manifest = work_dir / workspace / "package.json"
-        package = json.loads(manifest.read_text(encoding="utf-8"))
-        dev_dependencies = package.get("devDependencies", {})
-        package["devDependencies"] = {
-            name: version
-            for name, version in dev_dependencies.items()
-            if not name.startswith("@koalaui/")
-        }
-        if workspace == "etsgen":
-            package["dependencies"]["@koalaui/libarkts"] = (
-                f"file:../{local_archive.relative_to(work_dir).as_posix()}"
-            )
-        manifest.write_text(
-            json.dumps(package, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-    return snapshots
-
-
-def restore_manifests(snapshots):
-    for manifest, contents in snapshots.items():
-        manifest.write_text(contents, encoding="utf-8")
 
 
 def run(command, cwd, env):
@@ -225,12 +205,25 @@ def validate_package(archive, bundle_version, koalaui_version):
         )
     if contains_external_file_reference(package):
         raise RuntimeError(f"{archive.name} contains an external file dependency")
+    validate_peer_dependencies(archive.name, package)
     for field in DEPENDENCY_FIELDS:
         for name, version in package.get(field, {}).items():
             validate_dependency_version(
                 archive.name, name, version, bundle_version, koalaui_version
             )
     return package.get("name")
+
+
+def validate_peer_dependencies(archive_name, package):
+    peers = package.get("peerDependencies", {})
+    optional_peers = package.get("peerDependenciesMeta", {})
+    for name in PEER_DEPENDENCIES.get(package.get("name"), []):
+        is_optional = optional_peers.get(name, {}).get("optional", False)
+        if name not in peers or name in package.get("dependencies", {}) or is_optional:
+            raise RuntimeError(
+                f"{archive_name}: {package.get('name')} must declare {name} as a required "
+                f"peer dependency, not as a regular or optional dependency"
+            )
 
 
 def validate_bundle(bundle_out, bundle_version, koalaui_version):
@@ -290,14 +283,19 @@ def prepare_workspace(source_root, work_dir, bundle_out, stamp, libarkts):
     stamp.unlink(missing_ok=True)
     work_dir.parent.mkdir(parents=True, exist_ok=True)
     bundle_out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_root, work_dir, ignore=ignored_files)
+    # The work dir mirrors the source tree as is: manifests are no longer
+    # rewritten, so the committed lockfile stays in sync with the install.
+    shutil.copytree(
+        source_root,
+        work_dir,
+        ignore=lambda directory, names: ignored_files(source_root, directory, names),
+    )
 
     dependency_dir = work_dir / ".ohos-deps"
     dependency_dir.mkdir()
     local_libarkts = dependency_dir / "libarkts.tgz"
     shutil.copy2(libarkts, local_libarkts)
-    manifest_snapshots = prepare_install_manifests(work_dir, local_libarkts)
-    return tracked_sources, dependency_dir, local_libarkts, manifest_snapshots
+    return tracked_sources, dependency_dir, local_libarkts
 
 
 def prepare_panda_sdk(dependency_dir, panda_sdk):
@@ -319,15 +317,18 @@ def build_environment(node_bin, panda_sdk_path, bundle_out):
     return env
 
 
-def install_dependencies(work_dir, node_bin, env):
+def install_dependencies(work_dir, node_bin, env, locked):
     npm = node_bin / "npm"
+    # With a reference lockfile present, `npm ci` installs exactly the locked
+    # tree and fails hard if the lockfile and manifests disagree. Without one
+    # (first generation), `npm install` produces the lockfile to commit.
+    command = "ci" if locked else "install"
     run(
         [
             npm,
-            "install",
+            command,
             "--registry",
             NPM_REGISTRY,
-            "--no-package-lock",
             "--no-audit",
             "--no-fund",
         ],
@@ -337,6 +338,78 @@ def install_dependencies(work_dir, node_bin, env):
     return npm
 
 
+def validate_pinned_dependencies(work_dir):
+    for name, expected in PINNED_BUILD_DEPENDENCIES.items():
+        installed_file = work_dir / "node_modules" / name / "package.json"
+        if not installed_file.is_file():
+            raise RuntimeError(
+                f"Pinned dependency {name} was not installed; expected version "
+                f"{expected}. Check the workspace manifests and the overrides "
+                f"block in the root package.json."
+            )
+        installed = json.loads(installed_file.read_text(encoding="utf-8")).get("version")
+        if installed != expected:
+            raise RuntimeError(
+                f"Pinned dependency {name} resolved to {installed}, expected "
+                f"{expected}. Floating resolution picked up an untested release; "
+                f"update PINNED_BUILD_DEPENDENCIES in build_bundle.py, the "
+                f'"overrides" block in the root package.json and any package.json '
+                f"range after verifying the new version against the mirror."
+            )
+
+
+def install_libarkts_archive(work_dir, local_libarkts):
+    # @koalaui/libarkts is produced by ace_ets2bundle for every build and the
+    # registry only carries unrelated releases, so it is deliberately not part
+    # of the npm-managed dependency tree: the workspace manifests declare it as
+    # an optional peer dependency. Install the supplied archive into
+    # node_modules so etsgen compiles against exactly what the SDK provides.
+    staging = work_dir / ".ohos-deps" / "libarkts-extract"
+    target = work_dir / "node_modules" / "@koalaui" / "libarkts"
+    shutil.rmtree(staging, ignore_errors=True)
+    safe_extract(local_libarkts, staging)
+    package_dir = staging / "package"
+    if not (package_dir / "package.json").is_file():
+        raise RuntimeError(f"Invalid @koalaui/libarkts archive: {local_libarkts}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.move(str(package_dir), str(target))
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+def validate_locked_dependencies(work_dir, source_root):
+    reference = source_root / LOCKFILE_NAME
+    if not reference.is_file():
+        raise RuntimeError(
+            f"{LOCKFILE_NAME} is missing from the source root. Regenerate it by "
+            f"running this script once and copying the generated "
+            f"<work-dir>/package-lock.json to the source root."
+        )
+    lock = json.loads(reference.read_text(encoding="utf-8"))
+    for name, entry in lock.get("packages", {}).items():
+        if not name.startswith("node_modules/") or not entry.get("version"):
+            continue
+        if entry.get("link") or entry.get("resolved", "").startswith("file:"):
+            continue
+        package = name[len("node_modules/"):]
+        installed_file = work_dir / "node_modules" / package / "package.json"
+        if not installed_file.is_file():
+            if entry.get("optional") or "os" in entry or "cpu" in entry:
+                continue
+            raise RuntimeError(
+                f"Locked dependency {package} ({entry.get('version')}) was not "
+                f"installed; check the npm install log."
+            )
+        installed = json.loads(installed_file.read_text(encoding="utf-8")).get("version")
+        if installed != entry.get("version"):
+            raise RuntimeError(
+                f"Locked dependency {package} resolved to {installed}, expected "
+                f"{entry.get('version')} per {LOCKFILE_NAME}. A community "
+                f"release was picked up; regenerate {LOCKFILE_NAME} after "
+                f"verifying the new version against the mirror."
+            )
+
+
 def validate_libarkts_installation(work_dir, local_libarkts):
     archive_libarkts_version = archive_package_json(local_libarkts).get("version")
     installed_libarkts = json.loads(
@@ -344,8 +417,13 @@ def validate_libarkts_installation(work_dir, local_libarkts):
     )
     if installed_libarkts.get("version") != archive_libarkts_version:
         raise RuntimeError(
-            "npm did not install the libarkts archive supplied by ace_ets2bundle"
+            "The installed @koalaui/libarkts does not match the archive supplied "
+            "by ace_ets2bundle"
         )
+    if not archive_libarkts_version:
+        raise RuntimeError(f"{local_libarkts} does not declare a version")
+    # The packed archives pin this version wherever they depend on libarkts.
+    return archive_libarkts_version
 
 
 def resolve_paths(args):
@@ -379,16 +457,20 @@ def main():
     validate_mutable_paths(source_root, (work_dir, bundle_out, stamp, depfile))
     validate_required_inputs(source_root, libarkts, panda_sdk, node_bin)
 
-    tracked_sources, dependency_dir, local_libarkts, manifest_snapshots = (
-        prepare_workspace(source_root, work_dir, bundle_out, stamp, libarkts)
+    tracked_sources, dependency_dir, local_libarkts = prepare_workspace(
+        source_root, work_dir, bundle_out, stamp, libarkts
     )
     panda_sdk_path = prepare_panda_sdk(dependency_dir, panda_sdk)
     env = build_environment(node_bin, panda_sdk_path, bundle_out)
-    npm = install_dependencies(work_dir, node_bin, env)
-    restore_manifests(manifest_snapshots)
-    validate_libarkts_installation(work_dir, local_libarkts)
+    npm = install_dependencies(
+        work_dir, node_bin, env, (work_dir / LOCKFILE_NAME).is_file()
+    )
+    install_libarkts_archive(work_dir, local_libarkts)
+    validate_pinned_dependencies(work_dir)
+    validate_locked_dependencies(work_dir, source_root)
+    koalaui_version = validate_libarkts_installation(work_dir, local_libarkts)
     run([npm, "run", "bundle"], work_dir, env)
-    validate_bundle(bundle_out, args.bundle_version, args.koalaui_version)
+    validate_bundle(bundle_out, args.bundle_version, koalaui_version)
 
     stamp.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text("idlize bundle complete\n", encoding="utf-8")
