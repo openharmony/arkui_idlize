@@ -27,8 +27,6 @@
     "@idlizer/core": "2.1.10+devel",
     "@idlizer/libohos": "2.1.10+devel",
     "node-api-headers": "^1.1.0",
-    "@koalaui/interop": "1.7.9",
-    "@koalaui/fast-arktsc": "1.7.10",
     "@rollup/plugin-commonjs": "^26.0.1",
     "@rollup/plugin-node-resolve": "^15.3.0",
     "@rollup/plugin-replace": "^5.0.7",

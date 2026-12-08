@@ -20,7 +20,6 @@
   "license": "Apache-2.0",
   "keywords": [],
   "dependencies": {
-    "@koalaui/libarkts": "1.7.14",
     "commander": "^10.0.0"
   },
   "devDependencies": {
