@@ -22,4 +22,5 @@ node runner m3 sdk-patched-arkts ./interfaces/interfaces/arkui-extra/ \
     --arkgen "node arkgen" --etsgen "node etsgen" \
     --target all \
     --no-arkgen-dummy-impl \
-    --output "./out"
+    --output "./out" \
+    "$@"

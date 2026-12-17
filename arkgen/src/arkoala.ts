@@ -75,6 +75,15 @@ const resolveExternal = () => {
 }
 const resolveExternalStubs = () => path.join(resolveExternal(), "subset")
 const Subset = path.join(ARKGEN_ROOT, "external-subset")
+const SUBSET_ARKTS_EXTENSION = '.ets'
+
+// Handwritten ArkTS stubs are stored with `.ets` suffix, make them follow the extension of generated files.
+function subsetInstallName(file: string, lang: Language): string {
+    if (lang === Language.ARKTS && file.endsWith(SUBSET_ARKTS_EXTENSION)) {
+        return file.slice(0, -SUBSET_ARKTS_EXTENSION.length) + lang.extension
+    }
+    return file
+}
 
 export function generateLibaceFromIdl(config: {
     libaceDestination: string | undefined,
@@ -116,6 +125,7 @@ export function generateLibaceFromIdl(config: {
 
 function copyArkoalaFiles(config: {
     onlyIntegrated: boolean | undefined
+    lang: Language
 }, arkoala: ArkoalaInstall) {
     const subsetJson = path.join(fs.existsSync(Subset) ? Subset : resolveExternalStubs(), 'subset.json')
     const subsetData = JSON.parse(fs.readFileSync(subsetJson).toString())
@@ -127,7 +137,7 @@ function copyArkoalaFiles(config: {
                 const fromPath = path.join(from, file)
                 if (fs.existsSync(fromPath)) {
                     found = true
-                    copyFile(fromPath, path.join(arkoala.root, file))
+                    copyFile(fromPath, path.join(arkoala.root, subsetInstallName(file, config.lang)))
                     break
                 }
             }
@@ -449,7 +459,7 @@ export function generateArkoalaFromIdl(config: {
             integrated: true
         })
 
-    copyArkoalaFiles({ onlyIntegrated: config.onlyIntegrated }, arkoala)
+    copyArkoalaFiles({ onlyIntegrated: config.onlyIntegrated, lang: config.lang }, arkoala)
 }
 
 function copyToLibace(from: string, libace: LibaceInstall) {

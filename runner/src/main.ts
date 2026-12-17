@@ -14,7 +14,7 @@
  */
 
 import { existsSync, mkdirSync, rmSync } from "node:fs"
-import { Command } from "commander"
+import { Command, InvalidArgumentError, Option } from "commander"
 import { GENERATED_IDL_DIR, GENERATED_PEER_DIR, SCRAPER_CWD, WORKING_DIR, RESPONSE_FILE_DIR } from "./shared"
 import { commands } from "./commands"
 import { join, resolve } from "node:path"
@@ -53,6 +53,7 @@ interface ArkgenOptions extends PrepareSdkOptions {
     arkgenInteropTypes: string
     scraperOptionsFile: string
     arkgenDummyImpl?: boolean
+    arktsExtension: string
 }
 
 function sdk2idl(sdkPath: string, options: PrepareSdkOptions): Ets2IdlResult {
@@ -89,6 +90,7 @@ function m3(sdkPath: string, idlFiles: string[], options: ArkgenOptions) {
         idlDirectory: idlPaths,
         extraIdlPaths: idlFiles,
         configPath: options.scraperOptionsFile,
+        arktsExtension: options.arktsExtension,
     })
     const { peersPath } = commands.idl2peer({
         arkgen: options.arkgen,
@@ -98,6 +100,7 @@ function m3(sdkPath: string, idlFiles: string[], options: ArkgenOptions) {
         idlPaths: [scrapedIDLs, ...idlFiles],
         interopTypes: options.arkgenInteropTypes,
         noDummyImpl: !options.arkgenDummyImpl,
+        arktsExtension: options.arktsExtension,
     })
 
     if (formatArkts({
@@ -123,6 +126,7 @@ interface OhosgenOptions extends PrepareSdkOptions {
     target: string
     language: string
     scraperConfig?: string
+    arktsExtension: string
 }
 
 function complete(sdkPath: string, options: OhosgenOptions) {
@@ -133,7 +137,8 @@ function complete(sdkPath: string, options: OhosgenOptions) {
         target: options.target,
         language: options.language,
         optionsFile: resolve(options.ohosgenConfig),
-        idlPath: idlPaths
+        idlPath: idlPaths,
+        arktsExtension: options.arktsExtension,
     })
 }
 
@@ -168,6 +173,22 @@ function sdkNewShape(path:string) {
     transformBuilderFunctions(path)
 }
 
+const ARKTS_EXTENSIONS = ['.ets', '.ats']
+
+function arktsExtensionOption(): Option {
+    return new Option('--arkts-extension <extension>', 'File extension for generated ArkTS files: ets or ats')
+        .argParser(parseArktsExtension)
+        .default('.ets')
+}
+
+function parseArktsExtension(value: string): string {
+    const extension = value.startsWith('.') ? value : `.${value}`
+    if (!ARKTS_EXTENSIONS.includes(extension)) {
+        throw new InvalidArgumentError(`Allowed values: ${ARKTS_EXTENSIONS.join(', ')}`)
+    }
+    return extension
+}
+
 /////////////////////////////////////////////////
 
 function main(argv: string[]) {
@@ -188,6 +209,7 @@ function main(argv: string[]) {
         .option('--target <target>', 'sig | libace | all', 'sig')
         .option('--language <language>', 'ts | arkts', 'arkts')
         .option('--no-arkgen-dummy-impl', 'Do not generate dummy_impl.cc and real_impl.cc test files')
+        .addOption(arktsExtensionOption())
         .action(m3)
 
     program.command('complete <sdk-path>')
@@ -198,6 +220,7 @@ function main(argv: string[]) {
         .option('--ohosgen <executable>', 'ohosgen executable', 'npx ohosgen')
         .option('--target <target>', 'sig | libace | all', 'sig')
         .option('--language <language>', 'ts | arkts', 'arkts')
+        .addOption(arktsExtensionOption())
         .action(complete)
 
     program.command('m3-sdk <prepared-sdk-12> <absolute-prepared-sdk-12>')

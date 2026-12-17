@@ -96,7 +96,7 @@ export function arkgen(argv:string[]) {
         .option('--enable-log', 'Enable logging')
         .option('--options-file <path...>', 'Paths to generator configuration options file (appends to defaults). Use --ignore-default-config to override default options.')
         .option('--ignore-default-config', 'Use with --options-file to override default generator configuration options.', false)
-        .option('--arkts-extension <string> [.ts|.ets]', "Generated ArkTS language files extension.", ".ts")
+        .option('--arkts-extension <string> [.ts|.ets|.ats]', "Generated ArkTS language files extension.", ".ts")
         .option('--interop-bridges <string>', "Generate interop bridges macros")
         .option('--use-memo-m3', "Generate code with m3 @memo annotations and functions with @ComponentBuilder", false)
         .option('--use-component-optional', 'Make all component\'s properties nullable')

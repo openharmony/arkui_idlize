@@ -65,7 +65,7 @@ export function etsgen(argv:string[]) {
     validatePaths(expandedInputFiles, "file")
     validatePaths(expandedAuxInputFiles, "file")
 
-    const detsInputFiles = scanInputDirs(inputDirs, (it) => it.endsWith("d.ets"), true).concat(expandedInputFiles)
+    const declInputFiles = scanInputDirs(inputDirs, (it) => it.endsWith("d.ets") || it.endsWith("d.ats"), true).concat(expandedInputFiles)
 
     if (options.ets2idl) {
         const { inputDirs, inputFiles } = formatInputPaths(options)
@@ -75,7 +75,7 @@ export function etsgen(argv:string[]) {
         validatePaths(inputDirs, 'dir')
         validatePaths(expandedInputFiles, 'file')
         generateFromSts({
-            inputFiles: detsInputFiles.map(it => resolveSymlinks(resolve(it))),
+            inputFiles: declInputFiles.map(it => resolveSymlinks(resolve(it))),
             baseDir: resolveSymlinks(resolve(options.baseDir)),
             outDir: resolve(options.outputDir),
             etsConfigPath: resolveSymlinks(resolve(options.etsConfig)),
