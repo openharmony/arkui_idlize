@@ -44,6 +44,7 @@ node runner m3 <sdk-path> <idl-files...> [options]
 | `--arkgen <executable>` | `npx arkgen` | `arkgen` 可执行命令。 |
 | `--target <target>` | `sig` | 生成目标：`sig`、`libace` 或 `all`。 |
 | `--language <language>` | `arkts` | 输出语言：`ts` 或 `arkts`。 |
+| `--arkts-extension <extension>` | `.ets` | 生成的 ArkTS 文件后缀：`.ets` 或 `.ats`，前导点可省略（`ets`、`ats`）。`--language` 为 `ts` 时忽略。 |
 | `--no-arkgen-dummy-impl` | 关闭时生成测试实现 | 不生成 `dummy_impl.cc` 和 `real_impl.cc` 测试文件。 |
 
 ### 标准示例
@@ -90,6 +91,7 @@ node runner complete <sdk-path> [options]
 | `--ohosgen <executable>` | `npx ohosgen` | `ohosgen` 可执行命令。 |
 | `--target <target>` | `sig` | 生成目标：`sig`、`libace` 或 `all`。 |
 | `--language <language>` | `arkts` | 输出语言：`ts` 或 `arkts`。 |
+| `--arkts-extension <extension>` | `.ets` | 生成的 ArkTS 文件后缀：`.ets` 或 `.ats`，前导点可省略（`ets`、`ats`）。`--language` 为 `ts` 时忽略。 |
 
 示例：
 

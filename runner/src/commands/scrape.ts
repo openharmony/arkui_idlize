@@ -22,6 +22,7 @@ interface ScrapeOptions {
     idlDirectory: string
     extraIdlPaths: string[]
     configPath:string
+    arktsExtension: string
 }
 
 export function scrape(options:ScrapeOptions) {
@@ -29,6 +30,6 @@ export function scrape(options:ScrapeOptions) {
     const extraPaths = options.extraIdlPaths.map(path => resolve(path))
     const configPath = resolve(options.configPath)
     return withCWD(SCRAPER_CWD, () => {
-        return runScraper(filesPath, extraPaths, configPath)
+        return runScraper(filesPath, extraPaths, configPath, options.arktsExtension)
     })
 }

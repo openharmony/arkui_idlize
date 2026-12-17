@@ -25,6 +25,7 @@ export interface Idl2PeerConfig {
     language: string
     idlPaths: string[]
     optionsFiles?: string[]
+    arktsExtension: string
 }
 
 export interface Idl2PeerArkuiConfig extends Idl2PeerConfig {
@@ -39,6 +40,7 @@ export interface Idl2PeerOhosConfig {
     idlPath: string
     optionsFile?: string
     ohosgen: string
+    arktsExtension: string
 }
 
 export interface Idl2PeerResult {
@@ -53,6 +55,7 @@ export function idl2peer({
     optionsFiles,
     interopTypes,
     noDummyImpl,
+    arktsExtension,
 }: Idl2PeerArkuiConfig): Idl2PeerResult {
     const idlFiles = idlPaths.flatMap(scan)
 
@@ -82,7 +85,7 @@ export function idl2peer({
         '--use-memo-m3',
         '--no-component-named-overloads',
         '--no-implicit-predefined',
-        ['--arkts-extension', '.ets'],
+        ['--arkts-extension', arktsExtension],
         optionsFiles ? ['--options-file', optionsFiles] : [],
         optionsFiles ? ['--ignore-default-config'] : [],
         ['--interop-types', interopTypes],
@@ -98,6 +101,7 @@ export function idl2ohos({
     language,
     idlPath,
     optionsFile,
+    arktsExtension,
 }: Idl2PeerOhosConfig): Idl2PeerResult {
     const idlFiles = [
         ...scan(idlPath),
@@ -113,16 +117,16 @@ export function idl2ohos({
         ['--input-files', `@${responseFile}`],
         ['--output-dir', GENERATED_PEER_DIR],
         ['--language', language],
-        ['--arkts-extension', '.ets'],
+        ['--arkts-extension', arktsExtension],
         optionsFile ? ['--options-file', optionsFile] : [],
     ]))
-    writeArktsConfig()
+    writeArktsConfig(arktsExtension)
     return {
         peersPath: GENERATED_PEER_DIR
     }
 }
 
-function writeArktsConfig() {
+function writeArktsConfig(arktsExtension: string) {
     const generatedArkts = './generated/arkts'
     const generatedArktsDir = join(GENERATED_PEER_DIR, generatedArkts)
     const arktsconfig: any = {
@@ -136,7 +140,7 @@ function writeArktsConfig() {
                 '@koalaui/runtime': ['../../../../../external/incremental/runtime/src']
             }
         },
-        'include': [generatedArkts + '/**/*.ets']
+        'include': [generatedArkts + '/**/*' + arktsExtension]
     }
     scan(generatedArktsDir)
         .filter(file => basename(file).startsWith('@'))

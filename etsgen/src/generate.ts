@@ -35,6 +35,15 @@ import { ETSVisitorConfig } from "./config"
 
 const MaxSyntheticTypeLength = 60
 
+// API declaration files currently use the `.d.ets` suffix and are being
+// migrated to `.d.ats`; strip either suffix when deriving output names.
+const ARKTS_DECLARATION_SUFFIXES = ['.d.ets', '.d.ats']
+
+function stripArktsDeclSuffix(fileName: string): string {
+    const suffix = ARKTS_DECLARATION_SUFFIXES.find(it => fileName.endsWith(it))
+    return suffix ? fileName.slice(0, -suffix.length) : fileName
+}
+
 class StatusRecord {
     constructor(
         public fullPackage: string,
@@ -102,7 +111,7 @@ function processFile(program: arkts.Program, outDir: string, baseDir: string, co
     idlVisitor.visitor(program.ast)
     const idlFile = idlVisitor.toIDLSuperFile()
     const fileRelativePath = path.relative(baseDir, file)
-    const outFile = path.join(outDir, fileRelativePath.replace(".d.ets", ".idl"))
+    const outFile = path.join(outDir, stripArktsDeclSuffix(fileRelativePath) + ".idl")
     const outFileDir = path.dirname(outFile)
     if (!fs.existsSync(outFileDir)) {
         fs.mkdirSync(outFileDir, { recursive: true })
@@ -153,8 +162,11 @@ export function generateFromSts({ inputFiles, baseDir, outDir, etsConfigPath, co
         '--arktsconfig',
         etsConfigPath,
         inputFiles[0],
+        // The static frontend only accepts "ats" as the --extension value;
+        // `.d.ets` inputs are still accepted and only produce an extension
+        // mismatch warning, so the generated output is not affected.
         '--extension',
-        'ets',
+        'ats',
         '--stdlib',
         path.join(process.env.PANDA_SDK_PATH as string, 'ets', 'stdlib'),
         '--output',
@@ -480,6 +492,7 @@ class IDLVisitor extends arkts.AbstractVisitor {
         }
         return path.relative(this.basePath, fileName)
             .replaceAll('.d.ets', '')
+            .replaceAll('.d.ats', '')
             .replaceAll('.idl', '')
             .split(path.sep)
             .map(it => it.replaceAll('@', ''))
@@ -515,7 +528,7 @@ class IDLVisitor extends arkts.AbstractVisitor {
         protected status: StatusTracker,
     ) {
         super()
-        this.fileName = this.originalFileName.replace(".d.ets", ".idl")
+        this.fileName = stripArktsDeclSuffix(this.originalFileName) + ".idl"
         this.packageClause = this.detectPackageNameByPath(this.originalFileName)
     }
     visitor(node: arkts.AstNode): arkts.AstNode {

@@ -36,7 +36,7 @@ export function ets2idl({
     traceStatus,
 }: Ets2IdlConfig): Ets2IdlResult {
     const sdkApiPath = join(sdkPath, 'api')
-    const files = scan(sdkApiPath).filter(it => it.endsWith(".d.ets"))
+    const files = scan(sdkApiPath).filter(it => it.endsWith(".d.ets") || it.endsWith(".d.ats"))
     // Create response file to avoid passing huge array through command line
     const responseFile = createResponseFile(files, RESPONSE_FILE_DIR)
     run(context => context.exec([

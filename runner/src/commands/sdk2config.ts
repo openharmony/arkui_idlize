@@ -62,7 +62,8 @@ export function sdk2config(options: SDK2ConfigOptions): SDK2ConfigResult {
             }
         },
         include: [
-            join(options.baseUrlPath, '**', '*.ets')
+            join(options.baseUrlPath, '**', '*.ets'),
+            join(options.baseUrlPath, '**', '*.ats'),
         ],
     }
     scanAbsolutePathDir(options.sdkPath).forEach(([packageName, fileName]) => {
@@ -90,12 +91,13 @@ function scanAbsolutePathDir(absolutePath:string) {
     return fileNames.map((fileName): [string, string] => {
         let packageName = relative(absolutePath, fileName)
             .replaceAll('.d.ets', '')
+            .replaceAll('.d.ats', '')
             .split(sep)
             .filter(p => p)
             .join('.')
         if (packageName.indexOf("@") >= 0)
             packageName = packageName.substring(packageName.indexOf("@"))
-        const fixedFileName = fileName.replaceAll('.d.ets', '')
+        const fixedFileName = fileName.replaceAll('.d.ets', '').replaceAll('.d.ats', '')
 
         return [packageName, fixedFileName]
     })

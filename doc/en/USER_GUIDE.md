@@ -63,6 +63,18 @@ These directories are generated artifacts. Do not edit them manually. To fix an
 input, modify handwritten IDL, an SDK patch, or generation configuration, then
 rerun `bash generate.sh`.
 
+### 2.1 Choose the ArkTS File Extension
+
+Generated ArkTS files use the `.ets` extension by default. Pass
+`--arkts-extension ats` (or `.ats`) to generate `.ats` files instead:
+
+```bash
+bash generate.sh --arkts-extension ats
+```
+
+`generate.sh` forwards its arguments to `runner m3`. The pipeline does not clean
+the output directory, so remove `out/` before switching the extension.
+
 ## 3. Check Whether Generated Output Is Correct
 
 When generated code misses a component, method, or attribute, or when a
@@ -307,6 +319,7 @@ Key parameters:
 | `--scraper-options-file` | Scraper processing-scope configuration. |
 | `--target` | `sig`, `libace`, or `all`. |
 | `--output` | Installed output directory. |
+| `--arkts-extension ats` | Generate `.ats` files instead of `.ets`. |
 
 ## 8. IDL Quick Reference
 

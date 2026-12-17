@@ -24,6 +24,13 @@ export interface AbsoluteSdkResult {
     absoluteSdk: string
 }
 
+const DECL_SUFFIXES = ['.d.ets', '.d.ats']
+
+function stripDeclSuffix(fileName: string): string {
+    const suffix = DECL_SUFFIXES.find(it => fileName.endsWith(it))
+    return suffix ? fileName.slice(0, -suffix.length) : fileName
+}
+
 export function absoluteSdk({
     preparedSdk12,
 }: AbsoluteSdkConfig): AbsoluteSdkResult {
@@ -41,11 +48,11 @@ export function absoluteSdk({
             "outDir": "./build",
             "paths": {} as any
         },
-        "include": ["./api/**/*.ets"]
+        "include": ["./api/**/*.ets", "./api/**/*.ats"]
     }
     const apiPath = path.join(absolutePreparedSdk12, "api")
     for (const file of fs.readdirSync(apiPath, { recursive: true, encoding: 'utf-8' })) {
-        if (!fs.statSync(path.join(apiPath, file)).isFile() || !file.endsWith('.d.ets')) {
+        if (!fs.statSync(path.join(apiPath, file)).isFile() || !DECL_SUFFIXES.some(it => file.endsWith(it))) {
             continue
         }
         const content = fs.readFileSync(path.join(apiPath, file), { encoding: 'utf-8' }).replaceAll(/^(import|export) .* from ['"](.*)['"];?$/gm, (all: string, _: string, from: string): string => {
@@ -55,8 +62,8 @@ export function absoluteSdk({
             const fromRelatire = path.relative(apiPath, fromAbsolute)
             return all.replace(from, pathToPackage(fromRelatire))
         })
-        const fileNoExt = file.substring(0, file.length - ".d.ets".length)
-        arktsconfig["compilerOptions"]["paths"][pathToPackage(fileNoExt)] = [path.join(apiPath, file).substring(0, path.join(apiPath, file).length-".d.ets".length)]
+        const fileNoExt = stripDeclSuffix(file)
+        arktsconfig["compilerOptions"]["paths"][pathToPackage(fileNoExt)] = [stripDeclSuffix(path.join(apiPath, file))]
         fs.writeFileSync(path.join(apiPath, file), content, { encoding: 'utf-8' })
     }
     fs.writeFileSync(path.join(absolutePreparedSdk12, "arktsconfig.json"), JSON.stringify(arktsconfig, undefined, 4), { encoding: 'utf-8' })

@@ -47,6 +47,7 @@ installation.
 | `--arkgen <executable>` | `npx arkgen` | `arkgen` executable command. |
 | `--target <target>` | `sig` | Generation target: `sig`, `libace`, or `all`. |
 | `--language <language>` | `arkts` | Output language: `ts` or `arkts`. |
+| `--arkts-extension <extension>` | `.ets` | File extension for generated ArkTS files: `.ets` or `.ats`. The leading dot is optional (`ets`, `ats`). Ignored when `--language` is `ts`. |
 | `--no-arkgen-dummy-impl` | Test implementations are generated when omitted | Do not generate `dummy_impl.cc` and `real_impl.cc` test files. |
 
 ### Standard Example
@@ -94,6 +95,7 @@ generation path outside `m3`.
 | `--ohosgen <executable>` | `npx ohosgen` | `ohosgen` executable command. |
 | `--target <target>` | `sig` | Generation target: `sig`, `libace`, or `all`. |
 | `--language <language>` | `arkts` | Output language: `ts` or `arkts`. |
+| `--arkts-extension <extension>` | `.ets` | File extension for generated ArkTS files: `.ets` or `.ats`. The leading dot is optional (`ets`, `ats`). Ignored when `--language` is `ts`. |
 
 Example:
 

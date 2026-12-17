@@ -60,7 +60,12 @@ function parseIDLDirectory(path: string): IDLFile[] {
     })
 }
 
-export function runScraper(root: string, extraPaths: string[], configPath:string):ScraperResult {
+export function runScraper(
+    root: string,
+    extraPaths: string[],
+    configPath: string,
+    arktsExtension: string
+):ScraperResult {
 
     /////////////////////////////////////////////////////////////
     // constants
@@ -311,7 +316,7 @@ export function runScraper(root: string, extraPaths: string[], configPath:string
     startScript += 'cd "$(dirname "$0")"\n\n'
     startScript += 'node ../../arkgen \\\n'
     startScript += '  --idl2peer \\\n'
-    startScript += '  --arkts-extension .ets \\\n'
+    startScript += '  --arkts-extension ' + arktsExtension + ' \\\n'
     startScript += '  --use-memo-m3 \\\n'
     startScript += '  --language arkts \\\n'
     startScript += '  --reference-names ../../arkgen/generation-config/references/ets-sdk.refs.json \\\n'

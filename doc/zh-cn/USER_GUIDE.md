@@ -60,6 +60,18 @@ out/
 这些目录是生成产物，不要手工修改。需要修正输入时，应修改手写 IDL、SDK patch
 或生成配置，然后重新运行 `bash generate.sh`。
 
+### 2.1 选择 ArkTS 文件后缀
+
+生成的 ArkTS 文件默认使用 `.ets` 后缀。传入 `--arkts-extension ats`（或 `.ats`）
+可改为生成 `.ats` 文件：
+
+```bash
+bash generate.sh --arkts-extension ats
+```
+
+`generate.sh` 会把自身参数透传给 `runner m3`。流水线不会清理输出目录，切换后缀前
+请先删除 `out/`。
+
 ## 3. 判断生成结果是否正确
 
 当生成代码缺少组件、方法或属性，或参数类型、可选标记、返回类型不符合预期时，
@@ -296,6 +308,7 @@ node runner m3 sdk-patched-arkts ./interfaces/interfaces/arkui-extra/ \
 | `--scraper-options-file` | scraper 处理范围配置。 |
 | `--target` | `sig`、`libace` 或 `all`。 |
 | `--output` | 安装后的输出目录。 |
+| `--arkts-extension ats` | 生成 `.ats` 文件，而不是 `.ets`。 |
 
 ## 8. IDL 快速参考
 
